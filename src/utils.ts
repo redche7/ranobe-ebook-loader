@@ -181,7 +181,14 @@ async function processBlob(url: string, blob: Blob): Promise<ImageInfo> {
     };
 }
 
-const corsRequest = typeof GM_xmlhttpRequest !== 'undefined' ? GM_xmlhttpRequest : GM.xmlHttpRequest;
+type CorsRequest = (details: Tampermonkey.Request<any>) => Tampermonkey.AbortHandle<void>;
+
+const corsRequest: CorsRequest = typeof GM_xmlhttpRequest !== 'undefined'
+    ? GM_xmlhttpRequest
+    : details => {
+        const request = GM.xmlHttpRequest(details) as any;
+        return typeof request?.abort === 'function' ? request : { abort() { } };
+    };
 
 async function fetchImage(url: string, cache: ImageInfoMap, signal: AbortSignal): Promise<ImageInfo> {
     let breaker = new AbortController();

@@ -3,7 +3,8 @@ import pMap from 'p-map';
 
 import { progress } from '../stores';
 import { sanitizeFilename } from '../string-utils';
-import { downloadImage, getElements, ImageInfoMap, loadDom, parseRuDate } from '../utils';
+import { delay, downloadImage, getElements, ImageInfoMap, loadDom, parseRuDate } from '../utils';
+import { cacheGet, cacheSet } from '../cache';
 import { Base, Chapter } from './Base';
 
 type LinkInfo = { title: string, url: string };
@@ -73,9 +74,17 @@ export class Rulate extends Base {
             chapters,
             async item => {
                 try {
-                    const raw = await this.loadChapter(item, ctrl, cache);
+                    const chKey = `${this.bookAlias}::${item.url}`;
+                    let raw = await cacheGet<Chapter>(chKey);
+
+                    if (!raw) {
+                        await delay(500 + Math.floor(Math.random() * 200), ctrl.signal);
+                        raw = await this.loadChapter(item, ctrl, cache);
+                        await cacheSet(chKey, raw);
+                    }
+
                     progress.inc();
-                    return mapper ? await mapper(raw) : raw;
+                    return mapper ? await mapper({ ...raw }) : { ...raw };
                 } catch (e) {
                     ctrl.abort();
                     throw e;

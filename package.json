@@ -13,7 +13,7 @@
     "email": "taraflex.red@gmail.com"
   },
   "scripts": {
-    "build-templates": "node --loader ts-node/esm ./build-templates.ts",
+    "build-templates": "node --loader ts-node/esm/transpile-only ./build-templates.ts",
     "build": "npm run build-templates && npx rollup -c",
     "start": "npx rollup -c -w"
   },
