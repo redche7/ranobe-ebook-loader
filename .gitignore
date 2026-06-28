@@ -67,3 +67,6 @@ build/*.js
 todo
 stats.html
 src/templates/**/*.ts
+
+# Private local documentation repository
+internal/
