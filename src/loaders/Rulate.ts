@@ -172,15 +172,19 @@ export class Rulate extends Base {
     }
 
     private extractChapters(bookId: string): LinkInfo[] {
-        const anchors = Array.from(document.querySelectorAll<HTMLAnchorElement>(`#Chapters td.t a[href*="/book/${bookId}/"][href*="/ready_new"]`));
+        const rows = Array.from(document.querySelectorAll<HTMLTableRowElement>('#Chapters tr'));
         const seen = new Set<string>();
         const chapters: LinkInfo[] = [];
 
-        for (const a of anchors) {
-            const url = absUrl(a.href);
+        for (const row of rows) {
+            const read = row.querySelector<HTMLAnchorElement>(`a.btn-info[href*="/book/${bookId}/"][href*="/ready_new"]`);
+            if (!read) continue;
+
+            const titleLink = row.querySelector<HTMLAnchorElement>(`td.t a[href*="/book/${bookId}/"][href*="/ready_new"]`);
+            const url = absUrl(read.href);
             if (seen.has(url)) continue;
             seen.add(url);
-            chapters.push({ title: text(a), url });
+            chapters.push({ title: text(titleLink) || text(read), url });
         }
 
         if (!chapters.length) {
@@ -191,7 +195,7 @@ export class Rulate extends Base {
     }
 
     private async loadChapter(item: LinkInfo, ctrl: AbortController, cache: ImageInfoMap): Promise<Chapter> {
-        const doc = await loadDom(item.url, ctrl.signal, 'GET', undefined, d => !!d.querySelector('.content-text, #text-container'));
+        const doc = await loadDom(item.url, ctrl.signal);
         if (!doc) {
             throw parserError(`Не удалось загрузить главу Rulate:\n${item.url}`);
         }
