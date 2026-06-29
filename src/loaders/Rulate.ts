@@ -3,7 +3,7 @@ import pMap from 'p-map';
 
 import { progress } from '../stores';
 import { sanitizeFilename } from '../string-utils';
-import { delay, downloadImage, getElements, ImageInfoMap, loadDom, parseRuDate } from '../utils';
+import { delay, downloadImage, getElements, ImageInfoMap, loadDom, parse, parseRuDate } from '../utils';
 import { cacheGet, cacheSet } from '../cache';
 import { Base, Chapter } from './Base';
 
@@ -12,6 +12,7 @@ type LinkInfo = { title: string, url: string };
 const PLACEHOLDER_IMAGE = /\/(?:img\/placeholder|i\/(?:logo|vk|telegram)|img\/(?:tools|up-icon)|i\/download)\./i;
 const SOURCE_URL_RE = /^https?:\/\/tl\.rulate\.ru\/book\/\d+\/\d+\/?$/i;
 const DISCLAIMER_RE = /Все события, персонажи и субстанции|Все персонажи вымышленные|Автор не пропагандирует/i;
+const RENDERED_CHAPTER_TIMEOUT = 20000;
 
 function text(e: Element | null | undefined) {
     return (e?.textContent || '').replace(/\s+/g, ' ').trim();
@@ -195,12 +196,17 @@ export class Rulate extends Base {
     }
 
     private async loadChapter(item: LinkInfo, ctrl: AbortController, cache: ImageInfoMap): Promise<Chapter> {
-        const doc = await loadDom(item.url, ctrl.signal);
+        let doc = await loadDom(item.url, ctrl.signal);
         if (!doc) {
             throw parserError(`Не удалось загрузить главу Rulate:\n${item.url}`);
         }
 
         try {
+            if (!this.getChapterSource(doc)) {
+                doc.open();
+                doc = await this.loadRenderedChapter(item.url, ctrl.signal);
+            }
+
             const title = text(doc.querySelector('#text-container h1')) || text(doc.querySelector('h1')) || item.title;
             const content = this.extractChapterContent(doc, item.url);
 
@@ -216,26 +222,113 @@ export class Rulate extends Base {
 
             return { title, text: content.innerHTML };
         } finally {
-            doc.open();
+            doc?.open();
         }
     }
 
     private extractChapterContent(doc: Document, url: string) {
-        const source = doc.querySelector<HTMLElement>('.content-text') || doc.querySelector<HTMLElement>('#text-container');
+        const source = this.getChapterSource(doc);
         if (!source) {
-            throw parserError(`Не удалось извлечь текст главы Rulate (нет .content-text):\n${url}`);
+            throw parserError(`Не удалось извлечь содержимое главы Rulate:\n${url}`);
         }
 
         const content = source.cloneNode(true) as HTMLElement;
-        content.querySelectorAll('script, style, form, iframe, audio, video, .btn, .tools, .comments-block, .chapter-nav, .navbar, h1, h2').forEach(e => e.remove());
+        content.querySelectorAll('script, style, form, iframe, audio, video, .btn, .tools, .comments-block, .chapter-nav, .navbar, .reader-header, .reader-footer, h1, h2').forEach(e => e.remove());
 
         Array.from(content.children).forEach(e => {
-            if (SOURCE_URL_RE.test(text(e))) {
+            const value = text(e);
+            if (
+                SOURCE_URL_RE.test(value) ||
+                /^(?:←|Дальше|Назад|На главную|Оглавление)(?:\s|→|$)/i.test(value) ||
+                /^(?:Сказали спасибо|Обсуждение главы|Еще никто не написал|Чтобы оставлять комментарии)/i.test(value)
+            ) {
                 e.remove();
             }
         });
 
         return content;
+    }
+
+    private getChapterSource(doc: Document) {
+        return doc.querySelector<HTMLElement>('.content-text')
+            || doc.querySelector<HTMLElement>('#readpage .chapter')
+            || doc.querySelector<HTMLElement>('[id^="scroll_chapter_"] .chapter, .scroll_chapter .chapter')
+            || doc.querySelector<HTMLElement>('#text-container')
+            || doc.querySelector<HTMLElement>('[id^="scroll_chapter_"], .scroll_chapter');
+    }
+
+    private async loadRenderedChapter(url: string, signal: AbortSignal) {
+        if (this.sameUrl(url, location.href) && this.getChapterSource(document)) {
+            return this.snapshotDocument(document);
+        }
+
+        const iframe = document.createElement('iframe');
+        iframe.src = url;
+        iframe.style.cssText = 'position:fixed;left:-10000px;top:-10000px;width:1px;height:1px;border:0;visibility:hidden;pointer-events:none;';
+        iframe.setAttribute('aria-hidden', 'true');
+        document.body.appendChild(iframe);
+
+        return new Promise<Document>((resolve, reject) => {
+            let poll = 0;
+            let done = false;
+
+            const finish = (fn: () => void) => {
+                if (done) return;
+                done = true;
+                clearTimeout(poll);
+                clearTimeout(timeout);
+                signal.removeEventListener('abort', abort);
+                iframe.removeEventListener('load', check);
+                iframe.remove();
+                fn();
+            };
+
+            const abort = () => finish(() => reject({ name: 'AbortError' }));
+            const timeout = setTimeout(() => {
+                finish(() => reject(parserError(`Не удалось дождаться отрисовки главы Rulate:\n${url}`)));
+            }, RENDERED_CHAPTER_TIMEOUT);
+
+            const check = () => {
+                clearTimeout(poll);
+                if (done) return;
+
+                try {
+                    const doc = iframe.contentDocument;
+                    if (doc && doc.readyState !== 'loading' && this.getChapterSource(doc)) {
+                        finish(() => resolve(this.snapshotDocument(doc)));
+                        return;
+                    }
+                } catch {
+                    // Access can briefly fail while the iframe is navigating.
+                }
+
+                poll = window.setTimeout(check, 250);
+            };
+
+            if (signal.aborted) {
+                abort();
+            } else {
+                signal.addEventListener('abort', abort, { once: true });
+                iframe.addEventListener('load', check);
+                check();
+            }
+        });
+    }
+
+    private snapshotDocument(doc: Document) {
+        return parse(`<!doctype html>${doc.documentElement.outerHTML}`);
+    }
+
+    private sameUrl(a: string, b: string) {
+        try {
+            const left = new URL(a, location.href);
+            const right = new URL(b, location.href);
+            left.hash = '';
+            right.hash = '';
+            return left.href === right.href;
+        } catch {
+            return a === b;
+        }
     }
 
     private normalizeImage(img: HTMLImageElement, base: string) {
