@@ -35,6 +35,15 @@
     import { sha256 } from './string-utils';
     import { cacheCount } from './cache';
 
+    type LoaderClass = {
+        new(): Base,
+        readonly spa?: boolean,
+        readonly component: string,
+        readonly color: (a: number) => string,
+        readonly injectTarget: HTMLElement,
+        decoratePage?: () => void,
+    };
+
     const MENU_TITLE_FB2 = 'Скачать *.fb2';
     const MENU_TITLE_EPUB = 'Скачать *.epub';
 
@@ -43,7 +52,7 @@
     const getResume = (): any => { try { return JSON.parse(sessionStorage.getItem(RESUME_KEY)) || null; } catch { return null; } };
     const setResume = (v: any) => { try { sessionStorage.setItem(RESUME_KEY, JSON.stringify(v)); } catch {} };
     const clearResume = () => { try { sessionStorage.removeItem(RESUME_KEY); } catch {} };
-    const Loader = {
+    const Loader = ({
         'ранобэ.рф': Ranobe,
         'xn--80ac9aeh6f.xn--p1ai': Ranobe,
         'ranobes.com': Ranobes,
@@ -51,7 +60,7 @@
         'ranobes.net': Ranobes,
         'tl.rulate.ru': Rulate,
         'jaomix.ru': Jaomix,
-    }[location.hostname];
+    } as Record<string, LoaderClass>)[location.hostname];
 
     let loading = false;
     let ctrl: AbortController;
@@ -74,6 +83,10 @@
         abort();
     }
 
+    function decoratePage() {
+        Loader.decoratePage?.();
+    }
+
     const c = new AbortController();
 
     onMount(async () => {
@@ -88,12 +101,14 @@
                     await new Promise(tm);
                     if (c.signal.aborted) return;
                 }
+                decoratePage();
                 await waitEvents([c.signal, 'abort'], [window, 'pushState', 'replaceState', 'popstate']).promise;
                 abort();
                 await new Promise(tm);
             }
         } else {
             injectTarget = await Loader.injectTarget;
+            decoratePage();
             // Автодокачка: продолжаем СКАЧИВАНИЕ только если открыта НАСТОЯЩАЯ страница книги.
             // Страницу антибота не трогаем — капчу проходит человек (автоклик ломал проверку).
             const r = getResume();

@@ -8,11 +8,16 @@ import { cacheGet, cacheSet } from '../cache';
 import { Base, Chapter } from './Base';
 
 type LinkInfo = { title: string, url: string };
+type ChapterRowInfo = LinkInfo & {
+    read: HTMLAnchorElement,
+    titleLink: HTMLAnchorElement | null,
+};
 
 const PLACEHOLDER_IMAGE = /\/(?:img\/placeholder|i\/(?:logo|vk|telegram)|img\/(?:tools|up-icon)|i\/download)\./i;
 const SOURCE_URL_RE = /^https?:\/\/tl\.rulate\.ru\/book\/\d+\/\d+\/?$/i;
 const DISCLAIMER_RE = /Все события, персонажи и субстанции|Все персонажи вымышленные|Автор не пропагандирует/i;
 const RENDERED_CHAPTER_TIMEOUT = 20000;
+const CHAPTER_INDEX_ATTR = 'data-reb-rulate-index';
 
 function text(e: Element | null | undefined) {
     return (e?.textContent || '').replace(/\s+/g, ' ').trim();
@@ -41,6 +46,28 @@ export class Rulate extends Base {
 
     public static get injectTarget(): HTMLElement {
         return document.querySelector('#Info .btn-toolbar-custom, #Info .btn-toolbar, #Info') as HTMLElement;
+    }
+
+    public static decoratePage() {
+        const bookId = location.pathname.split('/').filter(Boolean)[1];
+        if (!bookId) return;
+
+        document.querySelectorAll<HTMLElement>(`[${CHAPTER_INDEX_ATTR}]`).forEach(e => e.remove());
+
+        const chapters = this.getDownloadableChapters(bookId);
+        const width = Math.max(3, String(chapters.length).length);
+
+        chapters.forEach((chapter, index) => {
+            const marker = document.createElement('span');
+            const number = index + 1;
+            marker.setAttribute(CHAPTER_INDEX_ATTR, String(number));
+            marker.textContent = `[${String(number).padStart(width, '0')}]`;
+            marker.title = `Позиция доступной главы: ${number}`;
+            marker.style.cssText = 'display:inline-block;margin-right:6px;min-width:4.5em;color:#777;font:12px/1.2 monospace;white-space:nowrap;vertical-align:baseline;';
+
+            const target = chapter.titleLink || chapter.read;
+            target.insertAdjacentElement('beforebegin', marker);
+        });
     }
 
     async parts(ctrl: AbortController, cache: ImageInfoMap, mapper: (v: Chapter) => Promise<Chapter>) {
@@ -173,9 +200,19 @@ export class Rulate extends Base {
     }
 
     private extractChapters(bookId: string): LinkInfo[] {
+        const chapters = Rulate.getDownloadableChapters(bookId).map(({ title, url }) => ({ title, url }));
+
+        if (!chapters.length) {
+            throw parserError('Не удалось найти доступные главы Rulate в #Chapters.');
+        }
+
+        return chapters;
+    }
+
+    private static getDownloadableChapters(bookId: string): ChapterRowInfo[] {
         const rows = Array.from(document.querySelectorAll<HTMLTableRowElement>('#Chapters tr'));
         const seen = new Set<string>();
-        const chapters: LinkInfo[] = [];
+        const chapters: ChapterRowInfo[] = [];
 
         for (const row of rows) {
             const read = row.querySelector<HTMLAnchorElement>(`a.btn-info[href*="/book/${bookId}/"][href*="/ready_new"]`);
@@ -185,11 +222,7 @@ export class Rulate extends Base {
             const url = absUrl(read.href);
             if (seen.has(url)) continue;
             seen.add(url);
-            chapters.push({ title: text(titleLink) || text(read), url });
-        }
-
-        if (!chapters.length) {
-            throw parserError('Не удалось найти доступные главы Rulate в #Chapters.');
+            chapters.push({ read, titleLink, title: text(titleLink) || text(read), url });
         }
 
         return chapters;
