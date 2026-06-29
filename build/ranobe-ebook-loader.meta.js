@@ -16,6 +16,7 @@
 // @match        https://ranobes.com/ranobe/*
 // @match        https://ranobes.top/ranobe/*
 // @match        https://ranobes.net/ranobe/*
+// @match        https://ranobelib.me/ru/book/*
 // @match        https://tl.rulate.ru/book/*
 // @match        https://jaomix.ru/*
 // @connect      *

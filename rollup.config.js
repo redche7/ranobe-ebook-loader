@@ -86,6 +86,7 @@ export default {
 					'https://ranobes.com/ranobe/*',
 					'https://ranobes.top/ranobe/*',
 					'https://ranobes.net/ranobe/*',
+					'https://ranobelib.me/ru/book/*',
 					'https://tl.rulate.ru/book/*',
 					'https://jaomix.ru/*'
 				],

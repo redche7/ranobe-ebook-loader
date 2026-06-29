@@ -4,6 +4,7 @@
 
     import { Ranobe } from './loaders/Ranobe';
     import { Ranobes } from './loaders/Ranobes';
+    import { Ranobelib } from './loaders/Ranobelib';
     import { Rulate } from './loaders/Rulate';
     import { Jaomix } from './loaders/Jaomix';
 
@@ -49,6 +50,7 @@
         'ranobes.com': Ranobes,
         'ranobes.top': Ranobes,
         'ranobes.net': Ranobes,
+        'ranobelib.me': Ranobelib,
         'tl.rulate.ru': Rulate,
         'jaomix.ru': Jaomix,
     }[location.hostname];
