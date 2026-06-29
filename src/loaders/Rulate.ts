@@ -5,7 +5,7 @@ import { progress } from '../stores';
 import { sanitizeFilename } from '../string-utils';
 import { delay, downloadImage, getElements, ImageInfoMap, loadDom, parse, parseRuDate } from '../utils';
 import { cacheGet, cacheSet } from '../cache';
-import { Base, Chapter } from './Base';
+import { Base, Chapter, ChapterRange, ChapterRangeSummary, LoaderOptions } from './Base';
 
 type LinkInfo = { title: string, url: string };
 type ChapterRowInfo = LinkInfo & {
@@ -43,6 +43,7 @@ export class Rulate extends Base {
 
     public static readonly component = 'btn btn-info';
     public static readonly color = (a: number) => `rgba(0,85,128,${a})`;
+    public static readonly supportsChapterRange = true;
 
     public static get injectTarget(): HTMLElement {
         return document.querySelector('#Info .btn-toolbar-custom, #Info .btn-toolbar, #Info') as HTMLElement;
@@ -70,7 +71,27 @@ export class Rulate extends Base {
         });
     }
 
-    async parts(ctrl: AbortController, cache: ImageInfoMap, mapper: (v: Chapter) => Promise<Chapter>) {
+    public static getChapterRangeSummary(range: ChapterRange): ChapterRangeSummary | null {
+        const bookId = location.pathname.split('/').filter(Boolean)[1];
+        if (!bookId) return null;
+
+        const chapters = this.getDownloadableChapters(bookId);
+        const selected = this.applyRange(chapters, range);
+        if (!selected.length) return null;
+
+        const from = chapters.indexOf(selected[0]) + 1;
+        const to = chapters.indexOf(selected[selected.length - 1]) + 1;
+        return {
+            total: chapters.length,
+            from,
+            to,
+            count: selected.length,
+            firstTitle: selected[0].title,
+            lastTitle: selected[selected.length - 1].title,
+        };
+    }
+
+    async parts(ctrl: AbortController, cache: ImageInfoMap, mapper: (v: Chapter) => Promise<Chapter>, options: LoaderOptions = {}) {
         const q = <T extends Element = HTMLElement>(sel: string, root: ParentNode = document) => root.querySelector(sel) as T | null;
         const qa = <T extends Element = HTMLElement>(sel: string, root: ParentNode = document) => Array.from(root.querySelectorAll(sel)) as T[];
         const meta = (name: string) => (q<HTMLMetaElement>(`meta[property="${name}"], meta[name="${name}"]`)?.content || '').trim();
@@ -95,7 +116,7 @@ export class Rulate extends Base {
         this.authors = this.extractAuthors(info);
         this.d = this.extractDate(info);
 
-        const chapters = this.extractChapters(bookId);
+        const chapters = this.extractChapters(bookId, options.range);
         progress.total = chapters.length;
 
         return pMap(
@@ -199,14 +220,25 @@ export class Rulate extends Base {
         return parsed && parsed.isValid() ? parsed : dayjs();
     }
 
-    private extractChapters(bookId: string): LinkInfo[] {
-        const chapters = Rulate.getDownloadableChapters(bookId).map(({ title, url }) => ({ title, url }));
+    private extractChapters(bookId: string, range?: ChapterRange): LinkInfo[] {
+        const items = Rulate.applyRange(Rulate.getDownloadableChapters(bookId), range);
+        const chapters = items.map(({ title, url }) => ({ title, url }));
 
         if (!chapters.length) {
             throw parserError('Не удалось найти доступные главы Rulate в #Chapters.');
         }
 
         return chapters;
+    }
+
+    private static applyRange<T>(items: T[], range?: ChapterRange): T[] {
+        if (!range) return items;
+
+        const from = Math.max(1, range.from || 1);
+        const to = Math.min(items.length, range.to || items.length);
+        if (from > to) return [];
+
+        return items.slice(from - 1, to);
     }
 
     private static getDownloadableChapters(bookId: string): ChapterRowInfo[] {

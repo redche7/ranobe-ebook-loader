@@ -29,6 +29,7 @@
     import { processHtml, parse, downloadImage, inject, patchApi, formats, uniqValues } from './utils';
     import waitEvents from './wait-events';
     import { concurrency } from './loaders/Base';
+    import type { ChapterRange, ChapterRangeSummary, LoaderOptions } from './loaders/Base';
     import { createUUIDv5 } from './uuid';
     import { zip } from './zip';
     import { progress, notifications } from './stores';
@@ -41,11 +42,15 @@
         readonly component: string,
         readonly color: (a: number) => string,
         readonly injectTarget: HTMLElement,
+        readonly supportsChapterRange?: boolean,
         decoratePage?: () => void,
+        getChapterRangeSummary?: (range: ChapterRange) => ChapterRangeSummary | null,
     };
 
     const MENU_TITLE_FB2 = 'Скачать *.fb2';
     const MENU_TITLE_EPUB = 'Скачать *.epub';
+    const MENU_TITLE_FB2_RANGE = 'Скачать *.fb2: диапазон';
+    const MENU_TITLE_EPUB_RANGE = 'Скачать *.epub: диапазон';
 
     // Автодокачка: при блоке антиботом перезагружаем страницу и продолжаем с места.
     const RESUME_KEY = 'reb-autoresume';
@@ -114,7 +119,7 @@
             const r = getResume();
             if (injectTarget && r && r.url === location.href) {
                 await tick();
-                loadBook(r.format === 'epub' ? formats.EPUB : formats.FB2);
+                loadBook(r.format === 'epub' ? formats.EPUB : formats.FB2, r.range ? { range: r.range } : {});
             }
         }
     });
@@ -128,10 +133,72 @@
         }
     });
 
-    const loadFB2 = loadBook.bind(null, formats.FB2);
-    const loadEPUB = loadBook.bind(null, formats.EPUB);
+    const loadFB2 = () => loadBook(formats.FB2);
+    const loadEPUB = () => loadBook(formats.EPUB);
+    const loadFB2Range = () => loadRangedBook(formats.FB2);
+    const loadEPUBRange = () => loadRangedBook(formats.EPUB);
 
-    async function loadBook(format: EbookFormat) {
+    function parseChapterRange(value: string): ChapterRange | null {
+        const raw = value.trim();
+        const m = raw.match(/^(\d*)\s*(?:-\s*(\d*)?)?$/);
+        if (!m || raw === '' || raw === '-') return null;
+
+        const hasDash = raw.includes('-');
+        const from = m[1] ? Number(m[1]) : undefined;
+        const to = m[2] ? Number(m[2]) : undefined;
+        if (!hasDash && !from) return null;
+        if (from !== undefined && (!Number.isSafeInteger(from) || from < 1)) return null;
+        if (to !== undefined && (!Number.isSafeInteger(to) || to < 1)) return null;
+        if (from !== undefined && to !== undefined && from > to) return null;
+
+        return hasDash ? { from, to } : { from, to: from };
+    }
+
+    function padRangeValue(value: number) {
+        return String(value).padStart(3, '0');
+    }
+
+    function chapterRangeSuffix(options: LoaderOptions) {
+        const range = options.range;
+        if (!range) return '';
+        if (range.from && range.to && range.from === range.to) {
+            return `_${padRangeValue(range.from)}`;
+        }
+        return `_${range.from ? padRangeValue(range.from) : '001'}-${range.to ? padRangeValue(range.to) : 'end'}`;
+    }
+
+    function confirmChapterRange(summary: ChapterRangeSummary) {
+        return window.confirm(
+            `Будет скачано глав: ${summary.count} из ${summary.total}\n` +
+            `Диапазон позиций: ${summary.from}-${summary.to}\n` +
+            `Первая: ${summary.firstTitle}\n` +
+            `Последняя: ${summary.lastTitle}`
+        );
+    }
+
+    async function loadRangedBook(format: EbookFormat) {
+        if (!Loader.supportsChapterRange) return loadBook(format);
+
+        const input = window.prompt('Введите диапазон позиций доступных глав, например 1-50, 51-, -30 или 42:', '');
+        if (input === null) return;
+
+        const range = parseChapterRange(input);
+        if (!range) {
+            notifications.add('Некорректный диапазон глав. Примеры: 1-50, 51-, -30, 42.');
+            return;
+        }
+
+        const summary = Loader.getChapterRangeSummary?.(range);
+        if (!summary) {
+            notifications.add('В выбранном диапазоне нет доступных глав.');
+            return;
+        }
+        if (!confirmChapterRange(summary)) return;
+
+        return loadBook(format, { range });
+    }
+
+    async function loadBook(format: EbookFormat, options: LoaderOptions = {}) {
         if (loading || !injectTarget) return;
         let loader: Base;
         try {
@@ -152,7 +219,8 @@
             };
 
             loader = new Loader();
-            const chapters = await loader.parts(ctrl, attaches, format === formats.EPUB ? epubTransform : null);
+            const chapters = await loader.parts(ctrl, attaches, format === formats.EPUB ? epubTransform : null, options);
+            const filenameSuffix = chapterRangeSuffix(options);
 
             switch (format) {
                 case formats.EPUB:
@@ -199,7 +267,7 @@
                             ),
                             { type: epubMime }
                         ),
-                        loader.bookAlias + '.epub'
+                        loader.bookAlias + filenameSuffix + '.epub'
                     );
                 case formats.FB2:
                     if (loader.genres.length < 1) {
@@ -230,7 +298,7 @@
                         new Blob(blobParts, {
                             type: 'application/x-fictionbook+xml;charset=utf-8',
                         }),
-                        loader.bookAlias + '.fb2'
+                        loader.bookAlias + filenameSuffix + '.fb2'
                     );
             }
         } catch (e) {
@@ -241,7 +309,7 @@
                 // если за прошлый заход не прибавилось глав — считаем "застряли"
                 const stall = (prev && prev.url === location.href && done <= (prev.done || 0)) ? (prev.stall || 0) + 1 : 0;
                 if (stall < 4) {
-                    setResume({ url: location.href, format: format === formats.EPUB ? 'epub' : 'fb2', done, stall });
+                    setResume({ url: location.href, format: format === formats.EPUB ? 'epub' : 'fb2', range: options.range, done, stall });
                     notifications.add(`Антибот заблокировал. Скачано глав: ${done}.\nПерезагружаю и продолжаю автоматически…\nЕсли появится «Я не робот» — пройдите его (дальше всё само).`);
                     setTimeout(() => location.reload(), 4000);
                     return;
@@ -275,6 +343,10 @@
     <ContextMenu>
         <ContextMenuItem label={MENU_TITLE_FB2} on:trigger={loadFB2} />
         <ContextMenuItem label={MENU_TITLE_EPUB} on:trigger={loadEPUB} />
+        {#if Loader.supportsChapterRange}
+            <ContextMenuItem label={MENU_TITLE_FB2_RANGE} on:trigger={loadFB2Range} />
+            <ContextMenuItem label={MENU_TITLE_EPUB_RANGE} on:trigger={loadEPUBRange} />
+        {/if}
     </ContextMenu>
     <button class={Loader.component} on:click={loadFB2} use:inject={injectTarget}>{MENU_TITLE_FB2}</button>
     <button class={Loader.component} on:click={loadEPUB} use:inject={injectTarget}>{MENU_TITLE_EPUB}</button>

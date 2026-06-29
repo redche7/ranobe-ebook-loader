@@ -4,6 +4,16 @@ import type { ImageInfoMap } from '../utils';
 export const concurrency = 5;
 
 export type Chapter = { id?: string, title: string, text: string };
+export type ChapterRange = { from?: number, to?: number };
+export type LoaderOptions = { range?: ChapterRange };
+export type ChapterRangeSummary = {
+    total: number,
+    from: number,
+    to: number,
+    count: number,
+    firstTitle: string,
+    lastTitle: string,
+};
 
 export abstract class Base {
     protected readonly programName = APP_TITLE + ' ' + APP_VERSION;
@@ -31,5 +41,5 @@ export abstract class Base {
         return doc.querySelector('h1').firstChild.textContent;
     }
 
-    abstract parts(ctrl: AbortController, cache: ImageInfoMap, mapper: (v: Chapter) => Promise<Chapter>): Promise<Chapter[]>;
+    abstract parts(ctrl: AbortController, cache: ImageInfoMap, mapper: (v: Chapter) => Promise<Chapter>, options?: LoaderOptions): Promise<Chapter[]>;
 }
